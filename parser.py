@@ -82,4 +82,62 @@ class InputData:
         if Slot1.endTime <= Slot2.startTime or Slot2.endTime <= Slot1.startTime:
             return False
         return True
-        
+
+def parseInputFile(filepath: str) -> InputData:
+    """
+    Parses the input text file. Made to extract sections like Courses, Slots, 
+    NotCompatible, Preferences, and other global constraints.
+    """
+    with open(filepath, 'r') as f:
+        lines = [line.strip() for line in f if line.strip() and not line.startswith('#')]
+
+    # State manager
+    sections = {
+        "Name": [],
+        "Lecture slots": [],
+        "Tutorial slots": [],
+        "Lectures": [],
+        "Tutorials": [],
+        "Not compatible": [],
+        "Unwanted": [],
+        "Preferences": [],
+        "Pair": [],
+        "Partial assignments": []
+    }
+
+    # Parses the input file by looking for keys (which end with a colon), going to the next line,
+    # and storing all associated values of the key. Continues until end of file.
+    currentKey = None
+    for line in lines:
+        # Saves the key as the entire line, minus the last character (the colon)
+        if line.endswith(":") and line[:-1] in sections:
+            currentKey = line[:-1]
+            continue
+        if currentKey:
+            # Split values by comma, and strip whitespace
+            values = [value.strip() for value in line.split(",")]
+            sections[currentKey].append(values)
+    
+    # Parse Name
+
+    # Parse Lecture Slots
+
+    # Parse Tutorial Slots
+
+    # Parse Lectures
+
+    # Parse Tutorials
+
+    # Don't forget to include CPSC 351/413 with 851/913 if needed
+
+    # Parse Not Compatible
+
+    # Parse Unwanted
+
+    # Parse Preferences
+
+    # Parse Pairs
+
+    # Parse Partial Assignments
+    
+    return sections
