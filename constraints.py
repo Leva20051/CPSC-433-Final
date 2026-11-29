@@ -164,5 +164,5 @@ def checkH9Constraints(assignDict, inputData):
                 if item.courseCode == "CPSC 413" and slotsOverlap(slot, assignDict[tutorial913]):
                     return False
     
-
+    return True
     
