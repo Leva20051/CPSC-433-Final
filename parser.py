@@ -154,6 +154,7 @@ class InputData:
 
         # Constraints & Metadata
         self.allowed: Dict[Item, List[Slot]] = {}               # allowed(a), filled by constraints.buildAllowedSlots
+        self.allowedSets: Dict[Item, Set[Slot]] = {}            # allowed(a) as sets, for fast membership checks
         self.notCompatiblePairs: Set[Tuple[Item, Item]] = set()
         self.notCompatibleByItem: Dict[Item, Set[Item]] = {}
         self.partialAssignments: Dict[Item, Slot] = {}
