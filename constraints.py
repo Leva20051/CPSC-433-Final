@@ -78,3 +78,91 @@ def checkLocalConstraints(course, gene, inputData):
                     if slotsOverlap(gene[lectures[i]], gene[lectures[j]]):
                         return False
     return True
+
+def checkGlobalConstraints(assignDict, inputData):
+    """
+    Checks Constr_global(assign):
+    - (H1) Total lectures/tutorials per slot do not exceed room capacities throughout all courses
+    - (H3) cross-course notcompatible(a, b) pairs don't overlap
+    - (H8) Lectures of different 5XX courses do not overlap
+    - (H9) CPSC 851/913 constraints are satisfied only if 351/413 are present
+    """
+
+    # H1: Total slot capacities throughout all courses
+    slotLectureCounts = {}
+    slotTutorialCounts = {}
+    slotAssistedLearningLectureCounts = {}
+    slotAssistedLearningTutorialCounts = {}
+
+    for item, slot, in assignDict.items():
+        if item.isLecture:
+            slotLectureCounts[slot] = slotLectureCounts.get(slot, 0) + 1
+            if item.requiresActiveLearning():
+                slotAssistedLearningLectureCounts[slot] = slotAssistedLearningLectureCounts.get(slot, 0) + 1
+        else:
+            slotTutorialCounts[slot] = slotTutorialCounts.get(slot, 0) + 1
+            if item.requiresActiveLearning():
+                slotAssistedLearningTutorialCounts[slot] = slotAssistedLearningTutorialCounts.get(slot, 0) + 1
+
+    for slot, count in slotLectureCounts.items():
+        if count > slot.maxCap:
+            return False
+        if slotAssistedLearningLectureCounts.get(slot, 0) > slot.alMax:
+            return False
+    
+    for slot, count in slotTutorialCounts.items():
+        if count > slot.maxCap:
+            return False
+        if slotAssistedLearningTutorialCounts.get(slot, 0) > slot.alMax:
+            return False
+
+    # H3: All notcompatible pairs
+    for (a, b) in inputData.notCompatiblePairs:
+        if a in assignDict and b in assignDict:
+            if slotsOverlap(assignDict[a], assignDict[b]):
+                return False
+    
+    # H8: Lectures of different 5XX lectures
+    fiveXXLectures = [item for item in assignDict.keys() if item.isLecture() and item.is5XX()]
+    for i in range(len(fiveXXLectures)):
+        for j in range(i + 1, len(fiveXXLectures)):
+            # Only check if they're in different courses
+            if fiveXXLectures[i].courseCode != fiveXXLectures[j].courseCode:
+                if slotsOverlap(assignDict[fiveXXLectures[i]], assignDict[fiveXXLectures[j]]):
+                    return False
+    
+    # H9: CPSC 851/913 special rules
+    # Check that required 851/913 tutorials are placed at TU 18:00, and don't clash with 351/413
+    if not checkH9Constraints(assignDict, inputData):
+        return False
+
+    return True
+
+def checkH9Constraints(assignDict, inputData):
+    """Helper for H9: CPSC 351 -> 851, CPSC 413 -> 913"""
+    # Check if 351 is scheduled, and if it is, verify 851
+    if inputData.hasCourse("CPSC 351") and inputData.hasCourse("CPSC 851"):
+        tutorial851 = inputData.getTutorial("CPSC 851 LEC 01 TUT 01")
+        if tutorial851 in assignDict:
+            # Must be TU 18:00
+            if assignDict[tutorial851].name != "TU 18:00":
+                return False
+            # Cannot overlap with any lecture/tutorial of 351
+            for item, slot in assignDict.items():
+                if item.courseCode == "CPSC 351" and slotsOverlap(slot, assignDict[tutorial851]):
+                    return False
+
+    # Same check for 413 and 913
+    if inputData.hasCourse("CPSC 413") and inputData.hasCourse("CPSC 913"):
+        tutorial913 = inputData.getTutorial("CPSC 913 LEC 01 TUT 01")
+        if tutorial913 in assignDict:
+            # Must be TU 18:00
+            if assignDict[tutorial913].name != "TU 18:00":
+                return False
+            # Cannot overlap with any lecture/tutorial of 413
+            for item, slot in assignDict.items():
+                if item.courseCode == "CPSC 413" and slotsOverlap(slot, assignDict[tutorial913]):
+                    return False
+    
+
+    
