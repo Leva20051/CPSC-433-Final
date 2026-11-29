@@ -2,26 +2,8 @@
 # Implements local validation to check individual course consistency (Constraint H2, incompatibility, 5XX courses)
 # Implements global validation to check cross-course constraints (Constraint H1, cross-course constraints of H3, 5XX courses, and constraint H9)
 
-class Slot:
-    def __init__(self, name, slotType, days, startTime, endTime, maxCap, minCap, alMax=0):
-        self.name = name
-        self.slotType = slotType
-        self.days = days
-        self.startTime = startTime
-        self.endTime = endTime
-        self.maxCap = maxCap
-        self.minCap = minCap
-        self.alMax = alMax
-    
-def slotsOverlap(Slot1: Slot, Slot2: Slot) -> bool:
-    """"Checks if two slots share the same time during the same day."""
-    sharedDays = set(Slot1.days).intersection(set(Slot2.days))
-    if not sharedDays:
-        return False
-    # Check if time intervals overlap
-    if Slot1.endTime <= Slot2.startTime or Slot2.endTime <= Slot1.startTime:
-        return False
-    return True
+# Import classes from parser.py
+from parser import Slot, Item, Course
 
 def checkLocalConstraints(course, gene, inputData):
     """
