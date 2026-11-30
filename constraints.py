@@ -255,6 +255,91 @@ def checkCourseGlobalConstraints(course: Course, gene: Gene, assignDict: Schedul
                     return False
     return True
 
+def checkLocalPlacement(course: Course, gene: Gene, usage: SlotUsage, item: Item, slot: Slot, inputData: InputData) -> bool:
+    """
+    Checks Constr_local for gene + {item -> slot}, given that gene (without item) already satisfies Constr_local
+    and usage holds its slot counts. Only the constraints involving the new item are checked, so building a gene
+    item by item gives the same result as checkLocalConstraints on the full gene, at a fraction of the cost.
+    """
+    # Unary check
+    if slot not in inputData.allowedSets[item]:
+        return False
+
+    # H1: The course alone cannot exceed capacity of the slot
+    if usage.count(slot) + 1 > slot.maxCap:
+        return False
+    if item.requiresActiveLearning() and usage.alCount(slot) + 1 > slot.alMax:
+        return False
+
+    # H2: The new item against its lectures, resp. tutorials
+    related = course.lectureToTutorials.get(item, ()) if item.isLecture() else course.tutorialToLectures.get(item, ())
+    for other in related:
+        otherSlot = gene.get(other)
+        if otherSlot is not None and inputData.overlaps(slot, otherSlot):
+            return False
+
+    # H3: notcompatible pairs inside the course
+    for other in inputData.notCompatibleByItem.get(item, ()):
+        otherSlot = gene.get(other)
+        if otherSlot is not None and inputData.overlaps(slot, otherSlot):
+            return False
+
+    # H8: The other lectures of a 5XX course
+    if item.isLecture() and course.is5XX():
+        for other in course.getLectures():
+            otherSlot = gene.get(other)
+            if other != item and otherSlot is not None and inputData.overlaps(slot, otherSlot):
+                return False
+    return True
+
+def checkGlobalPlacement(course: Course, item: Item, slot: Slot, assignDict: Schedule, usage: SlotUsage, inputData: InputData) -> bool:
+    """
+    Checks the part of Constr_global between item -> slot and the other courses, given that the schedule of the
+    other courses with the items of this course placed so far already satisfies Constr_global.
+    - assignDict: the schedule of the other courses (items of this course in it are ignored)
+    - usage: slot counts of the other courses plus the items of this course placed so far
+    """
+    # H1: Slot capacities across all courses
+    if usage.count(slot) + 1 > slot.maxCap:
+        return False
+    if item.requiresActiveLearning() and usage.alCount(slot) + 1 > slot.alMax:
+        return False
+
+    # H3: notcompatible pairs with other courses
+    for other in inputData.notCompatibleByItem.get(item, ()):
+        if other.courseCode == course.code:
+            continue
+        otherSlot = assignDict.get(other)
+        if otherSlot is not None and inputData.overlaps(slot, otherSlot):
+            return False
+
+    # H8: Lectures of different 5XX courses
+    if item.isLecture() and course.is5XX():
+        for other in inputData.fiveXXLectures:
+            if other.courseCode == course.code:
+                continue
+            otherSlot = assignDict.get(other)
+            if otherSlot is not None and inputData.overlaps(slot, otherSlot):
+                return False
+
+    # H9: The booking course against the course it is booked for, in both directions
+    for lectureCourse, bookingCourse in SPECIAL_BOOKINGS.items():
+        booking = inputData.getTutorial(f"{bookingCourse} TUT 01")
+        bookedCourse = inputData.getCourse(lectureCourse)
+        if booking is None or bookedCourse is None:
+            continue
+        if item == booking:
+            if slot.day != SPECIAL_BOOKING_DAY or slot.startTime != SPECIAL_BOOKING_TIME:
+                return False
+            for other in bookedCourse.getAllItems():
+                otherSlot = assignDict.get(other)
+                if otherSlot is not None and inputData.overlaps(slot, otherSlot):
+                    return False
+        elif course.code == lectureCourse and booking in assignDict:
+            if inputData.overlaps(slot, assignDict[booking]):
+                return False
+    return True
+
 def courseGenes(assignDict: Schedule, inputData: InputData) -> Dict[str, Gene]:
     """Splits a schedule into one gene per course."""
     genes = {course.code: {} for course in inputData.courses}

@@ -19,19 +19,22 @@ Edge cases covered:
   partial schedules (only placed items are checked)
 - checkCourseGlobalConstraints gives the same answer as Constr_global for every course and every
   combination of genes, and ignores the course's own items in the other-courses schedule
+- checkLocalPlacement / checkGlobalPlacement (one new item at a time) give the same answer as the full
+  Constr_local / Constr_global checks for every slot, along random placement orders
 - Constr equals the reference checker on every possible schedule of six small instances
 - SlotUsage add, remove, copy and counts
 """
 
 import itertools
+import random
 import unittest
 
 import testUtils
 from testUtils import buildInputText, loadInput, parseText
 from referenceChecker import allSchedules, referenceConstr
 from parser import LECTURE, TUTORIAL, InputData
-from constraints import (SlotUsage, buildAllowedSlots, checkConstr, checkCourseGlobalConstraints,
-                         checkGlobalConstraints, checkLocalConstraints, computeAllowedSlots, courseGenes)
+from constraints import (SlotUsage, buildAllowedSlots, checkConstr, checkCourseGlobalConstraints, checkGlobalConstraints,
+                         checkGlobalPlacement, checkLocalConstraints, checkLocalPlacement, computeAllowedSlots, courseGenes)
 
 # Small inputs, each focused on one group of hard constraints
 FIVE_XX_INPUT = buildInputText(
@@ -330,6 +333,68 @@ class TestCourseGlobalConstraints(unittest.TestCase):
     def testFocusedInputs(self):
         for text in [FIVE_XX_INPUT, SPECIAL_BOOKING_INPUT, CAPACITY_INPUT, EVENING_INPUT]:
             self.assertAgreesWithGlobal(prepared(parseText(text)))
+
+class TestPlacementChecks(unittest.TestCase):
+    """checkLocalPlacement / checkGlobalPlacement must agree with the full checks, item by item."""
+
+    INPUTS = [FIVE_XX_INPUT, SPECIAL_BOOKING_INPUT, CAPACITY_INPUT, EVENING_INPUT, SHARED_TUTORIAL_INPUT]
+
+    def allData(self):
+        return [prepared(loadInput("proposalExample.txt")), prepared(loadInput("shortExample.txt"))] + \
+               [prepared(parseText(text)) for text in self.INPUTS]
+
+    def testLocalPlacement(self):
+        rng = random.Random(7)
+        for data in self.allData():
+            for course in data.courses:
+                for _ in range(30):
+                    items = course.getAllItems()
+                    rng.shuffle(items)
+                    gene, usage = {}, SlotUsage()
+                    for item in items:
+                        slotsOfType = data.lectureSlots if item.isLecture() else data.tutorialSlots
+                        for slot in slotsOfType:
+                            extended = dict(gene)
+                            extended[item] = slot
+                            self.assertEqual(checkLocalPlacement(course, gene, usage, item, slot, data),
+                                             checkLocalConstraints(course, extended, data))
+                        valid = [slot for slot in slotsOfType if checkLocalPlacement(course, gene, usage, item, slot, data)]
+                        if not valid:
+                            break
+                        gene[item] = rng.choice(valid)
+                        usage.add(item, gene[item])
+
+    def testGlobalPlacement(self):
+        # The global placement check leaves pairs inside one course to the local check, so both are
+        # compared together against the full checks on the partial schedule
+        rng = random.Random(8)
+        for data in self.allData():
+            for _ in range(60):
+                items = list(data.items)
+                rng.shuffle(items)
+                schedule, usage = {}, SlotUsage()
+                genes = {course.code: {} for course in data.courses}
+                localUsage = {course.code: SlotUsage() for course in data.courses}
+                for item in items:
+                    course = data.getCourse(item.courseCode)
+                    gene = genes[course.code]
+
+                    def placementValid(slot):
+                        return (checkLocalPlacement(course, gene, localUsage[course.code], item, slot, data)
+                                and checkGlobalPlacement(course, item, slot, schedule, usage, data))
+
+                    for slot in data.allowed[item]:
+                        extended, extendedGene = dict(schedule), dict(gene)
+                        extended[item] = extendedGene[item] = slot
+                        self.assertEqual(placementValid(slot), checkGlobalConstraints(extended, data)
+                                         and checkLocalConstraints(course, extendedGene, data))
+                    valid = [slot for slot in data.allowed[item] if placementValid(slot)]
+                    if not valid:
+                        break
+                    slot = rng.choice(valid)
+                    schedule[item] = gene[item] = slot
+                    usage.add(item, slot)
+                    localUsage[course.code].add(item, slot)
 
 class TestConstrAgainstReference(unittest.TestCase):
     """Constr (local and global together) equals the reference checker on every possible schedule."""

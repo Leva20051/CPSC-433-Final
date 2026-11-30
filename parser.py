@@ -81,6 +81,7 @@ class Item:
         self.isAL = isAL
         self.lectureSection = lectureSection            # Lecture number (e.g. '01'), None for a tutorial shared by all lectures
         self.parentLectureName = parentLectureName      # Lecture a tutorial belongs to, None if shared by all lectures
+        self.hashValue = hash(name)                     # Items are hashed very often, so the hash is computed once
 
     def isLecture(self) -> bool:
         return self.itemType == LECTURE
@@ -106,7 +107,7 @@ class Item:
         return self.name
 
     def __hash__(self):
-        return hash(self.name)
+        return self.hashValue
 
     def __eq__(self, other):
         return isinstance(other, Item) and self.name == other.name
@@ -124,6 +125,7 @@ class Course:
         self.lectures: List[Item] = []
         self.tutorials: List[Item] = []
         self.lectureToTutorials: Dict[Item, List[Item]] = {}    # Tutorials each lecture must not overlap (H2)
+        self.tutorialToLectures: Dict[Item, List[Item]] = {}    # The same relation seen from each tutorial
 
     def getAllItems(self) -> List[Item]:
         return self.lectures + self.tutorials
@@ -413,16 +415,19 @@ def linkTutorials(inputData: InputData):
     """Fills lectureToTutorials: each tutorial belongs to its named lecture, or to every lecture of its course."""
     for course in inputData.courses:
         course.lectureToTutorials = {lecture: [] for lecture in course.lectures}
+        course.tutorialToLectures = {tutorial: [] for tutorial in course.tutorials}
         for tutorial in course.tutorials:
             if tutorial.parentLectureName is None:
                 for lecture in course.lectures:
                     course.lectureToTutorials[lecture].append(tutorial)
+                    course.tutorialToLectures[tutorial].append(lecture)
                 continue
             parent = inputData.getItem(tutorial.parentLectureName)
             if parent is None or not parent.isLecture():
                 inputData.addWarning(f"{tutorial.name} belongs to {tutorial.parentLectureName}, which is not listed under Lectures")
                 continue
             course.lectureToTutorials[parent].append(tutorial)
+            course.tutorialToLectures[tutorial].append(parent)
 
 def lookupItems(values: List[str], row: str, section: str, inputData: InputData) -> Optional[Tuple[Item, Item]]:
     """Looks up the two items of a 'Not compatible' or 'Pair' row. Returns None (with a warning) if the row is unusable."""
