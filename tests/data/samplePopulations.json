@@ -1,0 +1,35 @@
+{
+  "proposal": {
+    "input": "proposalExample.txt",
+    "description": "The proposal's trace instance. I1 to I5 are its only valid individuals (Table 3), with Eval 6, 4, 6, 5 and 1.",
+    "individuals": {
+      "I1": {"CPSC 231 LEC 01": "lecture MO 8:00", "CPSC 231 LEC 01 TUT 01": "tutorial TU 9:00", "CPSC 251 LEC 01": "lecture MO 9:00", "SENG 300 LEC 01": "lecture TU 8:00"},
+      "I2": {"CPSC 231 LEC 01": "lecture MO 8:00", "CPSC 231 LEC 01 TUT 01": "tutorial TU 9:00", "CPSC 251 LEC 01": "lecture TU 8:00", "SENG 300 LEC 01": "lecture MO 9:00"},
+      "I3": {"CPSC 231 LEC 01": "lecture MO 9:00", "CPSC 231 LEC 01 TUT 01": "tutorial MO 8:00", "CPSC 251 LEC 01": "lecture MO 8:00", "SENG 300 LEC 01": "lecture TU 8:00"},
+      "I4": {"CPSC 231 LEC 01": "lecture MO 9:00", "CPSC 231 LEC 01 TUT 01": "tutorial TU 9:00", "CPSC 251 LEC 01": "lecture MO 8:00", "SENG 300 LEC 01": "lecture TU 8:00"},
+      "I5": {"CPSC 231 LEC 01": "lecture TU 8:00", "CPSC 231 LEC 01 TUT 01": "tutorial MO 8:00", "CPSC 251 LEC 01": "lecture MO 8:00", "SENG 300 LEC 01": "lecture MO 9:00"}
+    },
+    "populations": {
+      "traceStart": {"members": ["I1", "I2", "I3"], "description": "pop_0 of the trace. The only new valid child any rule can make is I4, by mutating I3 (tier 2)."},
+      "traceOverLimit": {"members": ["I1", "I2", "I3", "I4"], "description": "pop_1 of the trace, one over P_max = 3. I1 and I3 tie at Eval 6 and I3 is newer, so Delete removes I3."},
+      "traceStuck": {"members": ["I1", "I2", "I4"], "description": "pop_2 of the trace. Every crossover child of the tier-2 parents I4 and I1 is invalid or I4, so the step falls back to mutating I4 into I3."},
+      "allValid": {"members": ["I1", "I2", "I3", "I4", "I5"], "description": "Every valid individual. No rule can make a new child."},
+      "singleBreeder": {"members": ["I3"], "description": "One individual: with k = 2 it is in tier 2, tier 1 is empty, and crossover needs two parents."},
+      "singleStuck": {"members": ["I2"], "description": "One individual with no valid mutation at all."},
+      "duplicateChild": {"members": ["I3", "I4"], "description": "Mutating I3 (CPSC 231 g2 -> g3) gives I4, which is already in the population."},
+      "optimumIsolated": {"members": ["I5", "I2"], "description": "I5 has no valid neighbour: every mutation of it is invalid and its crossovers with I2 are invalid or a parent."}
+    }
+  },
+  "short": {
+    "input": "shortExample.txt",
+    "description": "The instructor's sample. A and B are its only valid schedules (Eval 15 and 12 with all weights and penalties 1).",
+    "individuals": {
+      "A": {"CPSC 231 LEC 01": "lecture MO 9:00", "CPSC 231 LEC 02": "lecture TU 9:30", "CPSC 231 LEC 01 TUT 01": "tutorial TU 10:00", "CPSC 231 LEC 02 TUT 02": "tutorial MO 8:00", "DATA 201 LEC 01": "lecture MO 8:00", "DATA 201 LEC 01 LAB 01": "tutorial FR 10:00", "SENG 300 LEC 01": "lecture MO 8:00", "SENG 300 TUT 01": "tutorial FR 10:00"},
+      "B": {"CPSC 231 LEC 01": "lecture TU 9:30", "CPSC 231 LEC 02": "lecture MO 9:00", "CPSC 231 LEC 01 TUT 01": "tutorial MO 8:00", "CPSC 231 LEC 02 TUT 02": "tutorial TU 10:00", "DATA 201 LEC 01": "lecture MO 8:00", "DATA 201 LEC 01 LAB 01": "tutorial FR 10:00", "SENG 300 LEC 01": "lecture MO 8:00", "SENG 300 TUT 01": "tutorial FR 10:00"}
+    },
+    "populations": {
+      "both": {"members": ["A", "B"], "description": "Both valid schedules: A and B differ only in CPSC 231, so every child is a parent."},
+      "onlyA": {"members": ["A"], "description": "Mutating CPSC 231 of A to its only other gene gives B, the optimum. DATA 201 has one gene, so it can not mutate."}
+    }
+  }
+}

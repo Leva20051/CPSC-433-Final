@@ -1,2 +1,229 @@
 # Implements Mutation, Crossover, and Delete operators
 # Implements rank, tier, f_wert, and f_select using e = (t, op, r) and population cap P_max
+
+import math
+import random
+from typing import Dict, List, Optional, Tuple
+
+from parser import Course, InputData, Gene
+from constraints import checkCourseGlobalConstraints, checkGlobalConstraints
+from population import GenePool, Individual
+from evaluator import evaluateIndividual, evaluateMutation
+
+# Operators the environment can draw, which are also the kinds of breeding rules, and the Delete rule
+MUTATION = 'mut'
+CROSSOVER = 'cross'
+DELETE = 'delete'
+
+# Probabilities w_1 > w_2 > ... > w_k of drawing each tier, for every possible number of tiers k
+TIER_WEIGHTS = {2: [0.7, 0.3], 3: [0.5, 0.3, 0.2], 4: [0.4, 0.3, 0.2, 0.1]}
+
+# Values of f_wert (the control only uses rules with the lowest value)
+WERT_DELETE_WORST = 0
+WERT_DRAWN_TIER = 1
+WERT_FALLBACK = 2
+WERT_OTHER = 3
+
+class Environment:
+    """
+    e = (tau, op, r): the environment input for one step.
+    - tau: the tier to breed from, 1 (fittest) to k
+    - op: the operator, MUTATION or CROSSOVER
+    - rng: the random numbers r used by f_select
+    """
+
+    def __init__(self, tau: int, op: str, rng: random.Random):
+        self.tau = tau
+        self.op = op
+        self.rng = rng
+
+    def __repr__(self):
+        return f"Environment(tau={self.tau}, op={self.op})"
+
+class Rule:
+    """
+    One extension rule A -> B:
+    - Mutation: A = {I}, B = {I, I'}
+    - Crossover: A = {I, J}, B = {I, J, I'}
+    - Delete: A = {I}, B = {}
+    """
+
+    def __init__(self, kind: str, parents: List[Individual], child: Optional[Individual] = None):
+        self.kind = kind
+        self.parents = parents      # A
+        self.child = child          # I', the only fact of B that is not in A (None for Delete)
+
+    def apply(self, pop: List[Individual]) -> List[Individual]:
+        """The next state pop' = (pop - A) u B."""
+        if self.kind == DELETE:
+            return [individual for individual in pop if individual is not self.parents[0]]
+        if self.child in pop:
+            return list(pop)
+        return pop + [self.child]
+
+    def __repr__(self):
+        return f"Rule({self.kind}, parents={self.parents}, child={self.child})"
+
+def numberOfTiers(popSize: int) -> int:
+    """k = min(4, max(2, floor(|pop| / 10) + 1)): 2 for very small populations, 3 or 4 otherwise."""
+    return min(4, max(2, popSize // 10 + 1))
+
+def rankPopulation(pop: List[Individual]) -> List[Individual]:
+    """The population sorted by Eval, best first, breaking ties by creation time (older first)."""
+    return sorted(pop, key=lambda individual: (individual.evalScore, individual.createdAt))
+
+def rank(individual: Individual, pop: List[Individual]) -> int:
+    """rank(I): the position of I in the sorted population, starting at 1."""
+    return rankPopulation(pop).index(individual) + 1
+
+def tierOfRank(individualRank: int, popSize: int, k: int) -> int:
+    """tier(I) = ceil(k * rank(I) / |pop|)."""
+    return math.ceil(k * individualRank / popSize)
+
+def computeTiers(pop: List[Individual], k: int) -> Dict[Individual, int]:
+    """tier(I) of every individual in pop, from 1 (fittest) to k."""
+    return {individual: tierOfRank(position + 1, len(pop), k) for position, individual in enumerate(rankPopulation(pop))}
+
+def drawEnvironment(popSize: int, rng: random.Random, mutationProbability: float) -> Environment:
+    """
+    Draws e = (tau, op, r) for one step: tau with probabilities w_1, ..., w_k for the current number of
+    tiers, and op = MUTATION with probability p_m.
+    """
+    k = numberOfTiers(popSize)
+    tau = rng.choices(range(1, k + 1), weights=TIER_WEIGHTS[k])[0]
+    op = MUTATION if rng.random() < mutationProbability else CROSSOVER
+    return Environment(tau, op, rng)
+
+def mutate(parent: Individual, course: Course, gene: Gene, inputData: InputData) -> Optional[Individual]:
+    """
+    Mutation: I' = (I - {I[c]}) u {g}, for one course c and one gene g in F_c with g != I[c].
+    Returns None if I' is not in F (it breaks Constr_global), since such a rule is not in Ext.
+    Only Constr_global between the changed course and the rest is checked, and Eval is updated incrementally.
+    """
+    oldGene = parent.getGene(course)
+    if gene == oldGene:
+        return None
+
+    # Slot counts of the other courses, then check the new gene against them
+    usage = parent.usage.copy()
+    usage.removeGene(oldGene)
+    if not checkCourseGlobalConstraints(course, gene, parent.fullSchedule, usage, inputData):
+        return None
+    usage.addGene(gene)
+
+    childGenes = dict(parent.courseGenes)
+    childGenes[course.code] = gene
+    child = Individual(childGenes, inputData, usage)
+    evaluateMutation(parent, child, course, inputData)
+    return child
+
+def crossover(parentA: Individual, parentB: Individual, takeFromA: Dict[str, bool], inputData: InputData) -> Optional[Individual]:
+    """
+    Crossover: I' = {g_c | c in Courses, g_c in {I[c], J[c]}}, taking each course's gene from parent A
+    when takeFromA[c] is true and from parent B otherwise.
+    Returns None if the parents are the same individual or I' is not in F (it breaks Constr_global).
+    """
+    if parentA == parentB:
+        return None
+
+    childGenes = {}
+    for courseCode in parentA.courseGenes:
+        childGenes[courseCode] = parentA.courseGenes[courseCode] if takeFromA[courseCode] else parentB.courseGenes[courseCode]
+
+    child = Individual(childGenes, inputData)
+    if not checkGlobalConstraints(child.fullSchedule, inputData):
+        return None
+    evaluateIndividual(child, inputData)
+    return child
+
+def deleteWorst(pop: List[Individual]) -> Rule:
+    """Delete({I}, {}) for the worst individual, rank(I) = |pop|."""
+    return Rule(DELETE, [rankPopulation(pop)[-1]])
+
+def fWert(rule: Rule, pop: List[Individual], env: Environment, populationMax: int, tiers: Dict[Individual, int]) -> int:
+    """
+    f_wert(A, B, e):
+    - 0 if A -> B is Delete({I}, {}), |pop| > P_max and rank(I) = |pop| (I is the worst individual)
+    - 1 if |pop| <= P_max, A -> B is a Mutation with op = mut or a Crossover with op = cross,
+      tier(I) = tau for every I in A, and the child is new (B - A not in pop)
+    - 2 if A -> B is a Mutation or Crossover whose child is new but that does not meet the conditions for 1
+    - 3 otherwise (any other Delete, or a Mutation or Crossover whose child is already in pop)
+    tiers: tier(I) for the individuals of pop (only needed for breeding rules).
+    """
+    if rule.kind == DELETE:
+        if len(pop) > populationMax and rank(rule.parents[0], pop) == len(pop):
+            return WERT_DELETE_WORST
+        return WERT_OTHER
+
+    if rule.child in pop:
+        return WERT_OTHER
+    if (len(pop) <= populationMax and rule.kind == env.op
+            and all(tiers.get(parent) == env.tau for parent in rule.parents)):
+        return WERT_DRAWN_TIER
+    return WERT_FALLBACK
+
+def sampleRule(op: str, candidates: List[Individual], inputData: InputData, genePools: Dict[str, GenePool],
+               rng: random.Random) -> Optional[Rule]:
+    """
+    Samples one candidate breeding rule with parents from candidates, as f_select does:
+    - Mutation: a parent I uniformly from candidates, then a course c uniformly, then a gene g uniformly from F_c - {I[c]}
+    - Crossover: two different parents I and J uniformly from candidates; for each course c, a fair coin decides
+      whether the child takes I[c] or J[c]
+    Returns None if the candidate is not a rule of Ext (no parents, no other gene, or an invalid child).
+    """
+    if op == MUTATION:
+        if not candidates:
+            return None
+        parent = rng.choice(candidates)
+        course = rng.choice(inputData.courses)
+        gene = genePools[course.code].sampleGene(rng, exclude=parent.getGene(course))
+        if gene is None:
+            return None
+        child = mutate(parent, course, gene, inputData)
+        return None if child is None else Rule(MUTATION, [parent], child)
+
+    if len(candidates) < 2:
+        return None
+    parentA, parentB = rng.sample(candidates, 2)
+    takeFromA = {course.code: rng.random() < 0.5 for course in inputData.courses}
+    child = crossover(parentA, parentB, takeFromA, inputData)
+    return None if child is None else Rule(CROSSOVER, [parentA, parentB], child)
+
+def fSelect(pop: List[Individual], env: Environment, inputData: InputData, genePools: Dict[str, GenePool],
+            populationMax: int, triesBeforeFallback: int, fallbackTries: int) -> Optional[Rule]:
+    """
+    f_select: picks one rule among those with the lowest f_wert value, using the random numbers of e.
+    - Delete: the worst individual (the only rule with value 0), whenever |pop| > P_max.
+    - Otherwise candidates are sampled lazily from tier tau with operator op; a candidate that fails is not a
+      value-1 rule, so it is dropped and another is sampled, up to R (triesBeforeFallback) tries.
+    - Fallback (value 2): the same sampling with parents from the whole population and either operator,
+      up to fallbackTries tries.
+    Returns None if no rule producing a new valid child was found.
+    """
+    if len(pop) > populationMax:
+        return deleteWorst(pop)
+
+    tiers = computeTiers(pop, numberOfTiers(len(pop)))
+    tierMembers = [individual for individual in pop if tiers[individual] == env.tau]
+    for _ in range(triesBeforeFallback):
+        rule = sampleRule(env.op, tierMembers, inputData, genePools, env.rng)
+        if rule is not None and fWert(rule, pop, env, populationMax, tiers) == WERT_DRAWN_TIER:
+            return rule
+
+    for _ in range(fallbackTries):
+        op = env.rng.choice([MUTATION, CROSSOVER])
+        rule = sampleRule(op, pop, inputData, genePools, env.rng)
+        if rule is not None and fWert(rule, pop, env, populationMax, tiers) <= WERT_FALLBACK:
+            return rule
+    return None
+
+def controlStep(pop: List[Individual], env: Environment, inputData: InputData, genePools: Dict[str, GenePool],
+                populationMax: int, triesBeforeFallback: int, fallbackTries: int) -> Tuple[List[Individual], Optional[Rule]]:
+    """
+    K_set(pop, e) = (pop - A) u B, where the rule A -> B is chosen with f_wert and f_select.
+    Returns the next population and the rule used (None, with pop unchanged, if no rule was found).
+    """
+    rule = fSelect(pop, env, inputData, genePools, populationMax, triesBeforeFallback, fallbackTries)
+    if rule is None:
+        return pop, None
+    return rule.apply(pop), rule
