@@ -239,6 +239,7 @@ class TestStartPopulation(unittest.TestCase):
             self.assertTrue(checkConstr(individual.fullSchedule, data))
             self.assertTrue(referenceConstr(individual.fullSchedule, data))
             self.assertEqual(individual.usage.total, SlotUsage.fromSchedule(individual.fullSchedule).total)
+            self.assertIsNotNone(individual.evalScore)
 
     def testProposalExample(self):
         data = prepared(loadInput("proposalExample.txt"))

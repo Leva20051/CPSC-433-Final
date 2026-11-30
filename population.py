@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 
 from parser import Course, InputData, Item, Slot, Gene, Schedule
 from constraints import SlotUsage, checkCourseGlobalConstraints, checkGlobalPlacement, checkLocalPlacement
+from evaluator import evaluateIndividual
 
 # A course with at most this many combinations of allowed slots has its gene set F_c listed once and kept
 GENE_LIST_LIMIT = 5000
@@ -242,6 +243,7 @@ def buildIndividual(sortedCourses: List[Course], genePools: Dict[str, GenePool],
     """
     Builds one random valid individual: for each course in turn, picks a random gene that keeps Constr_global
     true for the courses picked so far, using running counts per slot. Returns None at a dead end.
+    Eval(I) is computed once when the individual is created and stored with it.
     """
     individualGenes = {}
     partialSchedule = {}
@@ -255,7 +257,9 @@ def buildIndividual(sortedCourses: List[Course], genePools: Dict[str, GenePool],
         partialSchedule.update(chosenGene)
         usage.addGene(chosenGene)
 
-    return Individual(individualGenes, inputData, usage)
+    individual = Individual(individualGenes, inputData, usage)
+    evaluateIndividual(individual, inputData)
+    return individual
 
 def initializePopulation(inputData: InputData, genePools: Dict[str, GenePool], startSize: int, rng: random.Random,
                          timeLimit: Optional[float] = None, maxAttempts: Optional[int] = None) -> List[Individual]:

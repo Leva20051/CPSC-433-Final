@@ -162,6 +162,7 @@ class InputData:
         self.partialAssignments: Dict[Item, Slot] = {}
         self.unwanted: Set[Tuple[Item, Slot]] = set()
         self.preferences: Dict[Tuple[Item, Slot], int] = {}
+        self.preferencesByItem: Dict[Item, Dict[Slot, int]] = {}  # The same preferences, grouped by item
         self.pairs: Set[Tuple[Item, Item]] = set()
         self.pairsByItem: Dict[Item, Set[Item]] = {}
         self.fiveXXLectures: List[Item] = []
@@ -506,6 +507,7 @@ def parsePreferences(rows: List[str], inputData: InputData):
         if (item, slot) in inputData.preferences:
             inputData.addWarning(f"Preference for {item.name} in {slot.name} is listed twice, keeping the last entry")
         inputData.preferences[(item, slot)] = int(values[3])
+        inputData.preferencesByItem.setdefault(item, {})[slot] = int(values[3])
 
 def parsePartialAssignments(rows: List[str], inputData: InputData):
     """
