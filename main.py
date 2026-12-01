@@ -82,6 +82,8 @@ def parseArguments(argv: List[str]) -> argparse.Namespace:
     argumentParser.add_argument("--tries", type=int, default=10, help="tries R before the fallback")
     argumentParser.add_argument("--candidates", type=int, default=20,
                                 help="genes sampled per mutation, the best valid child is used (1 = one random gene)")
+    argumentParser.add_argument("--two-course", type=float, default=0.1,
+                                help="share of mutations that change two courses while the search is stuck (0 = never)")
     argumentParser.add_argument("--uniform-course", action="store_true",
                                 help="pick the course to mutate uniformly instead of weighted by its penalty")
     argumentParser.add_argument("--verbose", action="store_true", help="print search statistics to stderr")
@@ -91,7 +93,8 @@ def settingsFromArguments(arguments: argparse.Namespace) -> SearchSettings:
     return SearchSettings(populationMax=arguments.pmax, mutationProbability=arguments.mutation,
                           triesBeforeFallback=arguments.tries, maxSteps=arguments.steps, timeLimit=arguments.time,
                           stallSteps=arguments.stall, seed=arguments.seed,
-                          penaltyWeighted=not arguments.uniform_course, geneCandidates=arguments.candidates)
+                          penaltyWeighted=not arguments.uniform_course, geneCandidates=arguments.candidates,
+                          twoCourseProbability=arguments.two_course)
 
 def runSearch(inputData: InputData, settings: SearchSettings) -> SearchResult:
     """
