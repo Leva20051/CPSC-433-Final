@@ -117,6 +117,40 @@ def mutate(parent: Individual, course: Course, gene: Gene, inputData: InputData)
     evaluateMutation(parent, child, course, inputData)
     return child
 
+def mutateTwo(parent: Individual, course1: Course, gene1: Gene, course2: Course, gene2: Gene,
+              inputData: InputData) -> Optional[Individual]:
+    """
+    Two-course Mutation: I' = I with I[c1] replaced by g1 and I[c2] replaced by g2, both at once. The schedule
+    with only one of them changed does not have to be valid, so this reaches individuals that every one-course
+    mutation misses (such as I5 from I2 in the proposal's example). Returns None if I' is not in F or equals I.
+    """
+    if gene1 == parent.getGene(course1) and gene2 == parent.getGene(course2):
+        return None
+    childGenes = dict(parent.courseGenes)
+    childGenes[course1.code] = gene1
+    childGenes[course2.code] = gene2
+    child = Individual(childGenes, inputData)
+    if not checkGlobalConstraints(child.fullSchedule, inputData):
+        return None
+    evaluateIndividual(child, inputData)
+    return child
+
+def blockingCourses(parent: Individual, course: Course, gene: Gene, inputData: InputData) -> List[Course]:
+    """
+    The other courses that can stop gene from being used in parent: those with an item in one of the gene's
+    slots, or with an item that is notcompatible with one of the gene's items.
+    """
+    slots = set(gene.values())
+    codes = set()
+    for item, slot in parent.fullSchedule.items():
+        if item.courseCode != course.code and slot in slots:
+            codes.add(item.courseCode)
+    for item in gene:
+        for other in inputData.notCompatibleByItem.get(item, ()):
+            if other.courseCode != course.code:
+                codes.add(other.courseCode)
+    return [inputData.getCourse(code) for code in sorted(codes)]
+
 def crossover(parentA: Individual, parentB: Individual, takeFromA: Dict[str, bool], inputData: InputData) -> Optional[Individual]:
     """
     Crossover: I' = {g_c | c in Courses, g_c in {I[c], J[c]}}, taking each course's gene from parent A
@@ -174,7 +208,7 @@ def chooseCourse(parent: Individual, inputData: InputData, rng: random.Random, p
 
 def sampleRule(op: str, candidates: List[Individual], inputData: InputData, genePools: Dict[str, GenePool],
                rng: random.Random, penaltyWeighted: bool = False, geneCandidates: int = 1,
-               existing: Optional[Set[Individual]] = None) -> Optional[Rule]:
+               existing: Optional[Set[Individual]] = None, twoCourseProbability: float = 0.0) -> Optional[Rule]:
     """
     Samples one candidate breeding rule with parents from candidates, as f_select does:
     - Mutation: a parent I uniformly from candidates, then a course c (uniformly, or weighted by its penalty
@@ -189,6 +223,8 @@ def sampleRule(op: str, candidates: List[Individual], inputData: InputData, gene
             return None
         parent = rng.choice(candidates)
         course = chooseCourse(parent, inputData, rng, penaltyWeighted)
+        if twoCourseProbability > 0 and rng.random() < twoCourseProbability:
+            return sampleTwoCourseRule(parent, course, inputData, genePools, rng, geneCandidates, existing)
         bestChild = None
         for _ in range(geneCandidates):
             gene = genePools[course.code].sampleGene(rng, exclude=parent.getGene(course))
@@ -208,9 +244,36 @@ def sampleRule(op: str, candidates: List[Individual], inputData: InputData, gene
     child = crossover(parentA, parentB, takeFromA, inputData)
     return None if child is None else Rule(CROSSOVER, [parentA, parentB], child)
 
+def sampleTwoCourseRule(parent: Individual, course: Course, inputData: InputData, genePools: Dict[str, GenePool],
+                        rng: random.Random, geneCandidates: int,
+                        existing: Optional[Set[Individual]]) -> Optional[Rule]:
+    """
+    Samples a two-course Mutation: a random new gene g1 for course, then one course c2 that blocks g1, and the
+    best valid child of geneCandidates genes for c2 that is not in existing.
+    """
+    gene1 = genePools[course.code].sampleGene(rng, exclude=parent.getGene(course))
+    if gene1 is None:
+        return None
+    blockers = blockingCourses(parent, course, gene1, inputData)
+    if not blockers:
+        return None
+    course2 = rng.choice(blockers)
+    bestChild = None
+    for _ in range(geneCandidates):
+        gene2 = genePools[course2.code].sampleGene(rng, exclude=parent.getGene(course2))
+        if gene2 is None:
+            break
+        child = mutateTwo(parent, course, gene1, course2, gene2, inputData)
+        if child is None or (existing is not None and child in existing):
+            continue
+        if bestChild is None or child.evalScore < bestChild.evalScore:
+            bestChild = child
+    return None if bestChild is None else Rule(MUTATION, [parent], bestChild)
+
 def fSelect(pop: List[Individual], env: Environment, inputData: InputData, genePools: Dict[str, GenePool],
             populationMax: int, triesBeforeFallback: int, fallbackTries: int,
-            penaltyWeighted: bool = False, geneCandidates: int = 1) -> Optional[Rule]:
+            penaltyWeighted: bool = False, geneCandidates: int = 1,
+            twoCourseProbability: float = 0.0) -> Optional[Rule]:
     """
     f_select: picks one rule among those with the lowest f_wert value, using the random numbers of e.
     - Delete: the worst individual (the only rule with value 0), whenever |pop| > P_max.
@@ -225,28 +288,31 @@ def fSelect(pop: List[Individual], env: Environment, inputData: InputData, geneP
 
     tiers = computeTiers(pop, numberOfTiers(len(pop)))
     tierMembers = [individual for individual in pop if tiers[individual] == env.tau]
-    existing = set(pop) if geneCandidates > 1 else None
+    existing = set(pop) if geneCandidates > 1 or twoCourseProbability > 0 else None
     for _ in range(triesBeforeFallback):
-        rule = sampleRule(env.op, tierMembers, inputData, genePools, env.rng, penaltyWeighted, geneCandidates, existing)
+        rule = sampleRule(env.op, tierMembers, inputData, genePools, env.rng, penaltyWeighted, geneCandidates,
+                          existing, twoCourseProbability)
         if rule is not None and fWert(rule, pop, env, populationMax, tiers) == WERT_DRAWN_TIER:
             return rule
 
     for _ in range(fallbackTries):
         op = env.rng.choice([MUTATION, CROSSOVER])
-        rule = sampleRule(op, pop, inputData, genePools, env.rng, penaltyWeighted, geneCandidates, existing)
+        rule = sampleRule(op, pop, inputData, genePools, env.rng, penaltyWeighted, geneCandidates,
+                          existing, twoCourseProbability)
         if rule is not None and fWert(rule, pop, env, populationMax, tiers) <= WERT_FALLBACK:
             return rule
     return None
 
 def controlStep(pop: List[Individual], env: Environment, inputData: InputData, genePools: Dict[str, GenePool],
                 populationMax: int, triesBeforeFallback: int, fallbackTries: int,
-                penaltyWeighted: bool = False, geneCandidates: int = 1) -> Tuple[List[Individual], Optional[Rule]]:
+                penaltyWeighted: bool = False, geneCandidates: int = 1,
+                twoCourseProbability: float = 0.0) -> Tuple[List[Individual], Optional[Rule]]:
     """
     K_set(pop, e) = (pop - A) u B, where the rule A -> B is chosen with f_wert and f_select.
     Returns the next population and the rule used (None, with pop unchanged, if no rule was found).
     """
     rule = fSelect(pop, env, inputData, genePools, populationMax, triesBeforeFallback, fallbackTries,
-                   penaltyWeighted, geneCandidates)
+                   penaltyWeighted, geneCandidates, twoCourseProbability)
     if rule is None:
         return pop, None
     return rule.apply(pop), rule

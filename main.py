@@ -25,7 +25,7 @@ class SearchSettings:
                  triesBeforeFallback: int = 10, fallbackTries: int = 200, maxSteps: int = 200000,
                  timeLimit: float = 60.0, stallSteps: int = 10000, noChildSteps: int = 20,
                  geneListLimit: int = GENE_LIST_LIMIT, seed: Optional[int] = None, penaltyWeighted: bool = True,
-                 geneCandidates: int = 20):
+                 geneCandidates: int = 20, twoCourseProbability: float = 0.1, twoCourseAfter: int = 1000):
         self.populationMax = populationMax                                          # P_max
         self.startSize = populationMax if startSize is None else startSize         # P_0 <= P_max
         self.mutationProbability = mutationProbability                              # p_m
@@ -39,6 +39,10 @@ class SearchSettings:
         self.seed = seed
         self.penaltyWeighted = penaltyWeighted       # Mutation picks courses weighted by their penalty (else uniformly)
         self.geneCandidates = geneCandidates         # Genes sampled per Mutation; the best valid child is used
+        # When the search is stuck (no better Eval for twoCourseAfter steps, or the last step found no new child),
+        # this share of mutations changes two courses at once. They cost a full Constr_global check, so not always
+        self.twoCourseProbability = twoCourseProbability
+        self.twoCourseAfter = twoCourseAfter
 
 class SearchResult:
     """The final state of a search run and how it ended."""
@@ -125,9 +129,10 @@ def runSearch(inputData: InputData, settings: SearchSettings) -> SearchResult:
 
         # One step of the control: e from the environment, then K_set(pop, e)
         env = drawEnvironment(len(pop), rng, settings.mutationProbability)
+        stuck = steps - lastImprovement >= settings.twoCourseAfter or stepsWithoutChild > 0
         pop, rule = controlStep(pop, env, inputData, genePools, settings.populationMax,
                                 settings.triesBeforeFallback, settings.fallbackTries, settings.penaltyWeighted,
-                                settings.geneCandidates)
+                                settings.geneCandidates, settings.twoCourseProbability if stuck else 0.0)
         steps += 1
         stepsWithoutChild = stepsWithoutChild + 1 if rule is None else 0
 

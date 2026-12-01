@@ -40,7 +40,7 @@ from evaluator import coursePenalty
 from genetic import (CROSSOVER, DELETE, MUTATION, TIER_WEIGHTS, WERT_DELETE_WORST, WERT_DRAWN_TIER, WERT_FALLBACK,
                      WERT_OTHER, Environment, Rule, computeTiers, controlStep, crossover, deleteWorst,
                      drawEnvironment, fSelect, fWert, mutate, numberOfTiers, rank, rankPopulation, sampleRule,
-                     chooseCourse)
+                     chooseCourse, mutateTwo, blockingCourses)
 
 def genesOf(individual: Individual) -> dict:
     return {code: dict(gene) for code, gene in individual.courseGenes.items()}
@@ -443,6 +443,50 @@ class TestBestOfKGenes(unittest.TestCase):
             rule = sampleRule(MUTATION, [parent], self.data, self.pools, random.Random(seed),
                               geneCandidates=50, existing=existing)
             self.assertIsNone(rule)
+
+class TestTwoCourseMutation(unittest.TestCase):
+    """mutateTwo crosses gaps that no one-course mutation can (the proposal's I2 -> I5)."""
+
+    def setUp(self):
+        self.data = loadGroup("proposal")
+        self.data.setWeights(1, 1, 1, 1)
+        self.data.setPenalties(1, 1, 1, 1)
+        self.i2 = makeIndividual("proposal", "I2", self.data)
+        self.i5 = makeIndividual("proposal", "I5", self.data)
+        self.cpsc231 = self.data.getCourse("CPSC 231")
+        self.cpsc251 = self.data.getCourse("CPSC 251")
+
+    def testReachesOptimumFromI2(self):
+        # Changing only CPSC 231 to I5's gene breaks a hard constraint; changing CPSC 251 with it gives I5
+        self.assertIsNone(mutate(self.i2, self.cpsc231, self.i5.getGene(self.cpsc231), self.data))
+        child = mutateTwo(self.i2, self.cpsc231, self.i5.getGene(self.cpsc231),
+                          self.cpsc251, self.i5.getGene(self.cpsc251), self.data)
+        self.assertEqual(child, self.i5)
+        self.assertEqual(child.evalScore, 1)
+        self.assertTrue(referenceConstr(child.fullSchedule, self.data))
+
+    def testInvalidOrUnchangedGivesNone(self):
+        i1 = makeIndividual("proposal", "I1", self.data)
+        # L1 to TU 8:00 and L2 to MO 9:00 puts L2 and L3 together in MO 9:00, which holds one lecture
+        self.assertIsNone(mutateTwo(self.i2, self.cpsc231, self.i5.getGene(self.cpsc231),
+                                    self.cpsc251, i1.getGene(self.cpsc251), self.data))
+        self.assertIsNone(mutateTwo(self.i2, self.cpsc231, self.i2.getGene(self.cpsc231),
+                                    self.cpsc251, self.i2.getGene(self.cpsc251), self.data))
+
+    def testBlockingCourses(self):
+        # I5's CPSC 231 gene puts L1 in TU 8:00, where I2 has L2, and L1 is notcompatible with L2
+        blockers = blockingCourses(self.i2, self.cpsc231, self.i5.getGene(self.cpsc231), self.data)
+        self.assertEqual([course.code for course in blockers], ["CPSC 251"])
+
+    def testSearchFindsProposalOptimum(self):
+        # Without two-course mutations some seeds stay stuck at Eval 4 or 5; with them every seed finds Eval 1
+        from main import SearchSettings, runSearch
+        for seed in range(10):
+            result = runSearch(self.data, SearchSettings(seed=seed, populationMax=3, timeLimit=0.5))
+            self.assertEqual(result.best().evalScore, 1, f"seed {seed}")
+        plain = [runSearch(self.data, SearchSettings(seed=seed, populationMax=3, timeLimit=0.5,
+                                                     twoCourseProbability=0)).best().evalScore for seed in range(10)]
+        self.assertGreater(max(plain), 1)
 
 if __name__ == "__main__":
     unittest.main()
