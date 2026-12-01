@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Tuple
 from parser import Course, InputData, Gene
 from constraints import checkCourseGlobalConstraints, checkGlobalConstraints
 from population import GenePool, Individual
-from evaluator import evaluateIndividual, evaluateMutation
+from evaluator import coursePenalty, evaluateIndividual, evaluateMutation
 
 # Operators the environment can draw, which are also the kinds of breeding rules, and the Delete rule
 MUTATION = 'mut'
@@ -162,11 +162,22 @@ def fWert(rule: Rule, pop: List[Individual], env: Environment, populationMax: in
         return WERT_DRAWN_TIER
     return WERT_FALLBACK
 
+def chooseCourse(parent: Individual, inputData: InputData, rng: random.Random, penaltyWeighted: bool) -> Course:
+    """
+    The course a Mutation changes. Uniform, or with penaltyWeighted, drawn with weight 1 + coursePenalty(I, c):
+    courses that cost more are changed more often, and the + 1 keeps every course possible.
+    """
+    if not penaltyWeighted:
+        return rng.choice(inputData.courses)
+    weights = [1 + coursePenalty(parent, course, inputData) for course in inputData.courses]
+    return rng.choices(inputData.courses, weights=weights)[0]
+
 def sampleRule(op: str, candidates: List[Individual], inputData: InputData, genePools: Dict[str, GenePool],
-               rng: random.Random) -> Optional[Rule]:
+               rng: random.Random, penaltyWeighted: bool = False) -> Optional[Rule]:
     """
     Samples one candidate breeding rule with parents from candidates, as f_select does:
-    - Mutation: a parent I uniformly from candidates, then a course c uniformly, then a gene g uniformly from F_c - {I[c]}
+    - Mutation: a parent I uniformly from candidates, then a course c (uniformly, or weighted by its penalty
+      with penaltyWeighted), then a gene g uniformly from F_c - {I[c]}
     - Crossover: two different parents I and J uniformly from candidates; for each course c, a fair coin decides
       whether the child takes I[c] or J[c]
     Returns None if the candidate is not a rule of Ext (no parents, no other gene, or an invalid child).
@@ -175,7 +186,7 @@ def sampleRule(op: str, candidates: List[Individual], inputData: InputData, gene
         if not candidates:
             return None
         parent = rng.choice(candidates)
-        course = rng.choice(inputData.courses)
+        course = chooseCourse(parent, inputData, rng, penaltyWeighted)
         gene = genePools[course.code].sampleGene(rng, exclude=parent.getGene(course))
         if gene is None:
             return None
@@ -190,7 +201,8 @@ def sampleRule(op: str, candidates: List[Individual], inputData: InputData, gene
     return None if child is None else Rule(CROSSOVER, [parentA, parentB], child)
 
 def fSelect(pop: List[Individual], env: Environment, inputData: InputData, genePools: Dict[str, GenePool],
-            populationMax: int, triesBeforeFallback: int, fallbackTries: int) -> Optional[Rule]:
+            populationMax: int, triesBeforeFallback: int, fallbackTries: int,
+            penaltyWeighted: bool = False) -> Optional[Rule]:
     """
     f_select: picks one rule among those with the lowest f_wert value, using the random numbers of e.
     - Delete: the worst individual (the only rule with value 0), whenever |pop| > P_max.
@@ -206,24 +218,25 @@ def fSelect(pop: List[Individual], env: Environment, inputData: InputData, geneP
     tiers = computeTiers(pop, numberOfTiers(len(pop)))
     tierMembers = [individual for individual in pop if tiers[individual] == env.tau]
     for _ in range(triesBeforeFallback):
-        rule = sampleRule(env.op, tierMembers, inputData, genePools, env.rng)
+        rule = sampleRule(env.op, tierMembers, inputData, genePools, env.rng, penaltyWeighted)
         if rule is not None and fWert(rule, pop, env, populationMax, tiers) == WERT_DRAWN_TIER:
             return rule
 
     for _ in range(fallbackTries):
         op = env.rng.choice([MUTATION, CROSSOVER])
-        rule = sampleRule(op, pop, inputData, genePools, env.rng)
+        rule = sampleRule(op, pop, inputData, genePools, env.rng, penaltyWeighted)
         if rule is not None and fWert(rule, pop, env, populationMax, tiers) <= WERT_FALLBACK:
             return rule
     return None
 
 def controlStep(pop: List[Individual], env: Environment, inputData: InputData, genePools: Dict[str, GenePool],
-                populationMax: int, triesBeforeFallback: int, fallbackTries: int) -> Tuple[List[Individual], Optional[Rule]]:
+                populationMax: int, triesBeforeFallback: int, fallbackTries: int,
+                penaltyWeighted: bool = False) -> Tuple[List[Individual], Optional[Rule]]:
     """
     K_set(pop, e) = (pop - A) u B, where the rule A -> B is chosen with f_wert and f_select.
     Returns the next population and the rule used (None, with pop unchanged, if no rule was found).
     """
-    rule = fSelect(pop, env, inputData, genePools, populationMax, triesBeforeFallback, fallbackTries)
+    rule = fSelect(pop, env, inputData, genePools, populationMax, triesBeforeFallback, fallbackTries, penaltyWeighted)
     if rule is None:
         return pop, None
     return rule.apply(pop), rule

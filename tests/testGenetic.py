@@ -36,9 +36,11 @@ from samplePopulations import loadGroup, loadPopulation, makeIndividual
 from constraints import buildAllowedSlots, checkConstr
 from population import Individual, buildGenePools, initializePopulation
 from evaluator import evaluateSchedule
+from evaluator import coursePenalty
 from genetic import (CROSSOVER, DELETE, MUTATION, TIER_WEIGHTS, WERT_DELETE_WORST, WERT_DRAWN_TIER, WERT_FALLBACK,
                      WERT_OTHER, Environment, Rule, computeTiers, controlStep, crossover, deleteWorst,
-                     drawEnvironment, fSelect, fWert, mutate, numberOfTiers, rank, rankPopulation, sampleRule)
+                     drawEnvironment, fSelect, fWert, mutate, numberOfTiers, rank, rankPopulation, sampleRule,
+                     chooseCourse)
 
 def genesOf(individual: Individual) -> dict:
     return {code: dict(gene) for code, gene in individual.courseGenes.items()}
@@ -365,6 +367,46 @@ class TestControl(unittest.TestCase):
         self.assertLess(min(individual.evalScore for individual in final), start)
         for individual in final:
             self.assertTrue(referenceConstr(individual.fullSchedule, data))
+
+class TestPenaltyWeightedCourse(unittest.TestCase):
+    """coursePenalty and the course choice of a Mutation weighted by it."""
+
+    def setUp(self):
+        self.data = loadGroup("proposal")
+        self.data.setWeights(1, 1, 1, 1)
+        self.data.setPenalties(1, 1, 1, 1)
+        self.codes = ["CPSC 231", "CPSC 251", "SENG 300"]
+
+    def penalties(self, name):
+        individual = makeIndividual("proposal", name, self.data)
+        return [coursePenalty(individual, self.data.getCourse(code), self.data) for code in self.codes]
+
+    def testCoursePenaltyKnownValues(self):
+        # Preferences: L1 in TU 8:00 (3), L2 in MO 8:00 (1), L3 in MO 9:00 (2); Eval_minfilled is left out
+        self.assertEqual(self.penalties("I1"), [3, 1, 2])
+        self.assertEqual(self.penalties("I2"), [3, 1, 0])
+        self.assertEqual(self.penalties("I5"), [0, 0, 0])
+
+    def testCoursePenaltyWeightAndCache(self):
+        self.data.setWeights(1, 4, 1, 1)
+        individual = makeIndividual("proposal", "I1", self.data)
+        self.assertEqual(coursePenalty(individual, self.data.getCourse("CPSC 231"), self.data), 12)
+        self.assertEqual(individual.coursePenaltyCache["CPSC 231"], 12)
+
+    def frequencies(self, penaltyWeighted, seed):
+        parent = makeIndividual("proposal", "I1", self.data)
+        rng = random.Random(seed)
+        counts = collections.Counter(chooseCourse(parent, self.data, rng, penaltyWeighted).code for _ in range(9000))
+        return [counts[code] / 9000 for code in self.codes]
+
+    def testUniformChoice(self):
+        for share in self.frequencies(False, 3):
+            self.assertAlmostEqual(share, 1 / 3, delta=0.03)
+
+    def testWeightedChoice(self):
+        # I1's penalties are 3, 1, 2, so the weights are 4, 2, 3
+        for share, expected in zip(self.frequencies(True, 4), [4 / 9, 2 / 9, 3 / 9]):
+            self.assertAlmostEqual(share, expected, delta=0.03)
 
 if __name__ == "__main__":
     unittest.main()

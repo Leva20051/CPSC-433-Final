@@ -94,6 +94,23 @@ def pairsOfCourse(course: Course, inputData: InputData) -> Set[Tuple[Item, Item]
             pairs.add((item, other) if item.name < other.name else (other, item))
     return pairs
 
+def coursePenalty(individual: 'Individual', course: Course, inputData: InputData) -> int:
+    """
+    The weighted part of Eval(I) caused by one course: the preference penalties of its items, the pairs
+    involving its items that are not paired, and its own section penalty. Eval_minfilled belongs to slots,
+    not courses, so it is left out. An individual never changes, so the value is stored with it.
+    """
+    if course.code in individual.coursePenaltyCache:
+        return individual.coursePenaltyCache[course.code]
+    schedule = individual.fullSchedule
+    pref = sum(preferencePenalty(item, schedule[item], inputData) for item in course.getAllItems())
+    notPaired = sum(1 for a, b in pairsOfCourse(course, inputData) if isNotPaired(a, b, schedule))
+    secDiff = courseSecDiff(course, schedule, inputData)
+    penalty = (inputData.weightPref * pref + inputData.weightPair * inputData.penaltyNotPaired * notPaired
+               + inputData.weightSecDiff * secDiff)
+    individual.coursePenaltyCache[course.code] = penalty
+    return penalty
+
 def evaluateMutation(parent: 'Individual', child: 'Individual', course: Course, inputData: InputData) -> int:
     """
     Computes Eval of a child that differs from its parent only in the gene of one course. A mutation changes

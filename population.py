@@ -48,6 +48,7 @@ class Individual:
 
         self.evalScore: Optional[int] = None        # Used by evaluator.py
         self.evalParts: Optional[List[int]] = None  # Unweighted Eval_minfilled, Eval_pref, Eval_pair, Eval_secdiff
+        self.coursePenaltyCache = {}                # Course code -> coursePenalty, filled by evaluator.coursePenalty
 
         self.createdAt = Individual.creationCounter
         Individual.creationCounter += 1
