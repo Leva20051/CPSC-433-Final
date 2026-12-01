@@ -18,6 +18,10 @@ GENE_LIST_LIMIT = 5000
 GENE_SEARCH_LIMIT = 20000
 COMPATIBLE_GENE_SEARCH_LIMIT = 2000
 
+# Random gene searches tried before a gene pool built on demand counts as empty (no valid schedule). One search
+# can give up within its placement limit even though the course has genes
+EMPTY_CHECK_TRIES = 5
+
 # Most times sampleGene re-draws a gene built on demand that equals the excluded gene
 SAMPLE_RETRIES = 10
 
@@ -105,14 +109,16 @@ def randomGene(course: Course, inputData: InputData, rng: random.Random,
                assignDict: Optional[Schedule] = None, usage: Optional[SlotUsage] = None,
                searchLimit: int = GENE_SEARCH_LIMIT) -> Optional[Gene]:
     """
-    Builds a random gene of course c by placing its items one at a time in random order, each in a random
-    allowed slot that keeps Constr_local true, backtracking within the course at a dead end.
+    Builds a random gene of course c by placing its items one at a time, most constrained first (fewest
+    allowed slots, random order among equals), each in a random allowed slot that keeps Constr_local true,
+    backtracking within the course at a dead end.
     If assignDict and usage (the schedule and slot counts of other courses) are given, every placement
     must also keep Constr_global true against them.
     Returns None if no such gene exists, or none was found within searchLimit placements.
     """
     items = course.getAllItems()
     rng.shuffle(items)
+    items.sort(key=lambda item: len(inputData.allowed[item]))  # Most constrained first, random order among equals
     localUsage = SlotUsage()                                            # Counts of this course's items
     globalUsage = usage.copy() if assignDict is not None else None     # Counts of other courses and this course
     placements = 0
@@ -166,10 +172,13 @@ class GenePool:
         return self.genes is not None
 
     def isEmpty(self, rng: random.Random) -> bool:
-        """True if F_c is empty, so no valid schedule exists."""
+        """
+        True if F_c is empty, so no valid schedule exists. For a pool built on demand, F_c counts as empty only
+        if EMPTY_CHECK_TRIES random gene searches all fail.
+        """
         if self.isListed():
             return len(self.genes) == 0
-        return randomGene(self.course, self.inputData, rng) is None
+        return all(randomGene(self.course, self.inputData, rng) is None for _ in range(EMPTY_CHECK_TRIES))
 
     def sizeEstimate(self) -> int:
         """|F_c| if listed, otherwise the number of allowed slot combinations (an upper bound)."""

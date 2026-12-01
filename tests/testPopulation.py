@@ -16,6 +16,9 @@ Edge cases covered:
   when F_c holds only the excluded gene
 - A course with no valid gene (partassign to an unwanted slot) raises NoValidScheduleError
 - The gene search gives up after its placement limit
+- Gene pools built on demand are never wrongly reported as empty: on a generated instance where one random
+  search used to give up (seed 1 raised NoValidScheduleError), no seed raises it, and every such course is
+  found non-empty; hard items are placed first
 - Individuals: schedule built from the genes, slot counts, equality by schedule (not by object), and
   increasing creation order
 - Facts: every individual the generator builds is valid, only valid individuals are ever built, every
@@ -291,6 +294,38 @@ class TestStartPopulation(unittest.TestCase):
         first = [individual.key for individual in initializePopulation(data, pools, 4, random.Random(42))]
         second = [individual.key for individual in initializePopulation(data, pools, 4, random.Random(42))]
         self.assertEqual(first, second)
+
+class TestGenePoolsNotWronglyEmpty(unittest.TestCase):
+    """Regression tests: a course built on demand that has genes must not stop the search with 'no valid schedule'."""
+
+    def setUp(self):
+        # Generator seed 20 with 120 courses: before the fix, buildGenePools with seed 1 raised NoValidScheduleError
+        self.data = prepared(parseText(generateInstanceText(20, 120)))
+
+    def testNoSeedRaises(self):
+        for seed in range(20):
+            buildGenePools(self.data, random.Random(seed))
+
+    def testCoursesBuiltOnDemandAreNotEmpty(self):
+        onDemand = [course for course in self.data.courses if not GenePool(course, self.data).isListed()]
+        self.assertTrue(onDemand)
+        for course in onDemand:
+            pool = GenePool(course, self.data)
+            for seed in range(5):
+                self.assertFalse(pool.isEmpty(random.Random(seed)), course.code)
+
+    def testMostConstrainedItemFirst(self):
+        # A course whose tutorial has one allowed slot: the tutorial is always placed first
+        data = prepared(parseText(buildInputText(
+            lectureSlots="MO, 8:00, 2, 0, 0\nMO, 9:00, 2, 0, 0\nTU, 8:00, 2, 0, 0",
+            tutorialSlots="MO, 10:00, 2, 0, 0\nTU, 10:00, 2, 0, 0",
+            lectures="CPSC 231 LEC 01, false", tutorials="CPSC 231 LEC 01 TUT 01, false",
+            unwanted="CPSC 231 LEC 01 TUT 01, TU, 10:00")))
+        course = data.getCourse("CPSC 231")
+        tutorial = data.getItem("CPSC 231 LEC 01 TUT 01")
+        for seed in range(10):
+            gene = randomGene(course, data, random.Random(seed))
+            self.assertEqual(next(iter(gene)), tutorial)
 
 if __name__ == "__main__":
     unittest.main()
