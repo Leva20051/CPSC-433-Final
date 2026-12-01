@@ -408,5 +408,41 @@ class TestPenaltyWeightedCourse(unittest.TestCase):
         for share, expected in zip(self.frequencies(True, 4), [4 / 9, 2 / 9, 3 / 9]):
             self.assertAlmostEqual(share, expected, delta=0.03)
 
+class TestBestOfKGenes(unittest.TestCase):
+    """Mutation with geneCandidates > 1 uses the best valid child of the sampled genes."""
+
+    def setUp(self):
+        self.data = loadGroup("proposal")
+        self.pools = proposalGenePools(self.data)
+
+    def testChildIsBestNewChildOfItsCourse(self):
+        # With 50 candidates every gene of these small pools is tried, so the child must be the best one
+        for name in ["I1", "I3", "I4"]:
+            for seed in range(10):
+                parent = makeIndividual("proposal", name, self.data)
+                existing = {parent}
+                rule = sampleRule(MUTATION, [parent], self.data, self.pools, random.Random(seed),
+                                  geneCandidates=50, existing=existing)
+                if rule is None:
+                    continue
+                child = rule.child
+                self.assertTrue(referenceConstr(child.fullSchedule, self.data))
+                self.assertEqual(referenceEval(child.fullSchedule, self.data), child.evalScore)
+                self.assertNotIn(child, existing)
+                changed = [c for c in self.data.courses if child.getGene(c) != parent.getGene(c)]
+                self.assertEqual(len(changed), 1)
+                others = [mutate(parent, changed[0], gene, self.data) for gene in self.pools[changed[0].code].genes]
+                best = min(o.evalScore for o in others if o is not None and o not in existing)
+                self.assertEqual(child.evalScore, best)
+
+    def testChildAlreadyInPopulationIsSkipped(self):
+        # I3 -> I4 is I3's only valid mutation; with I4 already in the population there is no new child
+        parent = makeIndividual("proposal", "I3", self.data)
+        existing = {parent, makeIndividual("proposal", "I4", self.data)}
+        for seed in range(10):
+            rule = sampleRule(MUTATION, [parent], self.data, self.pools, random.Random(seed),
+                              geneCandidates=50, existing=existing)
+            self.assertIsNone(rule)
+
 if __name__ == "__main__":
     unittest.main()

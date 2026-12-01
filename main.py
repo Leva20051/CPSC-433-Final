@@ -24,7 +24,8 @@ class SearchSettings:
     def __init__(self, populationMax: int = 50, startSize: Optional[int] = None, mutationProbability: float = 0.5,
                  triesBeforeFallback: int = 10, fallbackTries: int = 200, maxSteps: int = 200000,
                  timeLimit: float = 60.0, stallSteps: int = 10000, noChildSteps: int = 20,
-                 geneListLimit: int = GENE_LIST_LIMIT, seed: Optional[int] = None, penaltyWeighted: bool = True):
+                 geneListLimit: int = GENE_LIST_LIMIT, seed: Optional[int] = None, penaltyWeighted: bool = True,
+                 geneCandidates: int = 20):
         self.populationMax = populationMax                                          # P_max
         self.startSize = populationMax if startSize is None else startSize         # P_0 <= P_max
         self.mutationProbability = mutationProbability                              # p_m
@@ -37,6 +38,7 @@ class SearchSettings:
         self.geneListLimit = geneListLimit
         self.seed = seed
         self.penaltyWeighted = penaltyWeighted       # Mutation picks courses weighted by their penalty (else uniformly)
+        self.geneCandidates = geneCandidates         # Genes sampled per Mutation; the best valid child is used
 
 class SearchResult:
     """The final state of a search run and how it ended."""
@@ -74,6 +76,8 @@ def parseArguments(argv: List[str]) -> argparse.Namespace:
     argumentParser.add_argument("--stall", type=int, default=10000, help="steps without improvement N_stall")
     argumentParser.add_argument("--mutation", type=float, default=0.5, help="mutation probability p_m")
     argumentParser.add_argument("--tries", type=int, default=10, help="tries R before the fallback")
+    argumentParser.add_argument("--candidates", type=int, default=20,
+                                help="genes sampled per mutation, the best valid child is used (1 = one random gene)")
     argumentParser.add_argument("--uniform-course", action="store_true",
                                 help="pick the course to mutate uniformly instead of weighted by its penalty")
     argumentParser.add_argument("--verbose", action="store_true", help="print search statistics to stderr")
@@ -83,7 +87,7 @@ def settingsFromArguments(arguments: argparse.Namespace) -> SearchSettings:
     return SearchSettings(populationMax=arguments.pmax, mutationProbability=arguments.mutation,
                           triesBeforeFallback=arguments.tries, maxSteps=arguments.steps, timeLimit=arguments.time,
                           stallSteps=arguments.stall, seed=arguments.seed,
-                          penaltyWeighted=not arguments.uniform_course)
+                          penaltyWeighted=not arguments.uniform_course, geneCandidates=arguments.candidates)
 
 def runSearch(inputData: InputData, settings: SearchSettings) -> SearchResult:
     """
@@ -122,7 +126,8 @@ def runSearch(inputData: InputData, settings: SearchSettings) -> SearchResult:
         # One step of the control: e from the environment, then K_set(pop, e)
         env = drawEnvironment(len(pop), rng, settings.mutationProbability)
         pop, rule = controlStep(pop, env, inputData, genePools, settings.populationMax,
-                                settings.triesBeforeFallback, settings.fallbackTries, settings.penaltyWeighted)
+                                settings.triesBeforeFallback, settings.fallbackTries, settings.penaltyWeighted,
+                                settings.geneCandidates)
         steps += 1
         stepsWithoutChild = stepsWithoutChild + 1 if rule is None else 0
 

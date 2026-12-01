@@ -36,7 +36,7 @@ def instancePath(size):
             f.write(generateInstanceText(INSTANCE_SEEDS[size], courseCount=size))
     return path
 
-def runOnce(size, seed, timeLimit):
+def runOnce(size, seed, timeLimit, extraSettings):
     """
     3. One run, the same steps as main(): parse, set weights and penalties, compute allowed(a), search.
     4. The result is checked with the independent reference checker.
@@ -47,7 +47,7 @@ def runOnce(size, seed, timeLimit):
     inputData.setPenalties(10, 10, 10, 10)
     buildAllowedSlots(inputData)
     try:
-        result = runSearch(inputData, SearchSettings(seed=seed, timeLimit=timeLimit))
+        result = runSearch(inputData, SearchSettings(seed=seed, timeLimit=timeLimit, **extraSettings))
     except NoValidScheduleError:
         return None, 0, "no valid schedule"
     best = result.best()
@@ -62,16 +62,22 @@ def main():
     argumentParser.add_argument("--sizes", type=int, nargs="+", default=[60, 120], choices=sorted(INSTANCE_SEEDS))
     argumentParser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5])
     argumentParser.add_argument("--time", type=float, default=10.0, help="time limit of each run in seconds")
+    argumentParser.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE",
+                                help="SearchSettings values to try, e.g. --set geneCandidates=5 penaltyWeighted=0")
     arguments = argumentParser.parse_args()
+    extraSettings = {}
+    for assignment in arguments.set:
+        name, value = assignment.split("=", 1)
+        extraSettings[name] = float(value) if "." in value else int(value)
 
     # The generated instances make the parser print many warnings; they are not needed here
     sys.stderr = open(os.devnull, "w")
 
-    print(f"time limit {arguments.time:g} s, seeds {arguments.seeds}")
+    print(f"time limit {arguments.time:g} s, seeds {arguments.seeds}, settings {extraSettings or 'default'}")
     for size in arguments.sizes:
         evals = []
         for seed in arguments.seeds:
-            evalScore, steps, problem = runOnce(size, seed, arguments.time)
+            evalScore, steps, problem = runOnce(size, seed, arguments.time, extraSettings)
             if problem:
                 print(f"  {size} courses, seed {seed}: {problem}")
             else:
